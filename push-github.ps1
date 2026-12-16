@@ -22,7 +22,7 @@ $changes = git status --porcelain
 if (-not $changes) {
     Write-Host 'Нема локални промени. Се проверува само push.'
 } else {
-    $message = Read-Host 'Порака за commit'
+    $message = Read-Host 'commit message'
     if ([string]::IsNullOrWhiteSpace($message)) {
         Write-Host 'Празна порака. Качувањето е прекинато.'
         exit 1
