@@ -1,0 +1,335 @@
+---
+import SiteNav from '../components/SiteNav.astro';
+import '../styles/theme.css';
+
+const currentYear = new Date().getFullYear();
+const yearFrom = 1950;
+const yearTo = Math.max(2050, currentYear + 1);
+const base = import.meta.env.BASE_URL.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL}/`;
+---
+
+<html lang="mk">
+	<head>
+		<meta charset="utf-8" />
+		<link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+		<link rel="icon" href={`${base}favicon.ico`} />
+		<meta name="viewport" content="width=device-width" />
+		<meta name="generator" content={Astro.generator} />
+		<title>Часови по година – М4</title>
+		<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css" />
+		<script src="https://cdn.jsdelivr.net/npm/flatpickr" is:inline></script>
+	</head>
+	<body>
+		<div class="container">
+			<h1><img src={`${base}images/Calendar-2.png`} alt="" aria-hidden="true" /> Часови за образец М4</h1>
+			<p class="subtitle">За секоја година одделно. Работните денови по месец се намалуваат со количникот осигурени часови / полно работно време. Часовите остануваат со децимали.</p>
+			<SiteNav current="casovi" />
+			<div id="cards"></div>
+			<button type="button" class="add-btn" id="add-year" hidden>+ Додај година</button>
+		</div>
+
+		<script define:vars={{ yearFrom, yearTo, currentYear }}>
+			window.PAGE = { yearFrom, yearTo, currentYear };
+		</script>
+		<script>
+			import {
+				daysInWorkWeek,
+				durationPhrase,
+				monthSlices,
+				pad2,
+				sameCalendarYear,
+				scaledMonth,
+				startOfDay,
+			} from '../lib/period';
+
+			const PAGE = (window as Window & {
+				PAGE: {
+					yearFrom: number;
+					yearTo: number;
+					currentYear: number;
+				};
+			}).PAGE;
+
+			const MONTH_NAMES = ['Јануари','Февруари','Март','Април','Мај','Јуни','Јули','Август','Септември','Октомври','Ноември','Декември'];
+
+			type Flatpickr = {
+				selectedDates: Date[];
+				set: (key: string, value: unknown) => void;
+				setDate: (d: Date, trigger: boolean) => void;
+				clear: () => void;
+				destroy: () => void;
+			};
+
+			type Card = {
+				el: HTMLElement;
+				fpStart: Flatpickr;
+				fpEnd: Flatpickr;
+			};
+
+			const cards: Card[] = [];
+
+			function formatNum(n: number): string {
+				const rounded = Math.round((n + Number.EPSILON) * 1e6) / 1e6;
+				return rounded.toLocaleString('mk-MK', { maximumFractionDigits: 6 });
+			}
+
+			function readHours(article: HTMLElement, selector: string): number | null {
+				const raw = (article.querySelector(selector) as HTMLInputElement).value.trim().replace(',', '.');
+				if (raw === '') return null;
+				const n = Number(raw);
+				if (!Number.isFinite(n) || n <= 0) return null;
+				return n;
+			}
+
+			function yearOf(article: HTMLElement): number {
+				return Number((article.querySelector('.year-select') as HTMLSelectElement).value);
+			}
+
+			function renderCard(article: HTMLElement) {
+				const errorEl = article.querySelector('.error') as HTMLElement;
+				const out = article.querySelector('.calc-out') as HTMLElement;
+				const card = cards.find((c) => c.el === article);
+				if (!card) return;
+
+				const fullWeekly = readHours(article, '.full-hours');
+				const insuredWeekly = readHours(article, '.insured-hours');
+				const startRaw = card.fpStart.selectedDates[0];
+				const endRaw = card.fpEnd.selectedDates[0];
+				const includeEnd = (article.querySelector('.include-end') as HTMLInputElement).checked;
+
+				if (!startRaw || !endRaw) {
+					errorEl.classList.remove('visible');
+					out.innerHTML = '';
+					return;
+				}
+
+				const start = startOfDay(startRaw);
+				const end = startOfDay(endRaw);
+				const year = yearOf(article);
+
+				if (end < start) {
+					errorEl.textContent = 'Крајниот датум мора да е по почетниот, или ист ден.';
+					errorEl.classList.add('visible');
+					out.innerHTML = '';
+					return;
+				}
+				if (!sameCalendarYear(start, end) || start.getFullYear() !== year) {
+					errorEl.textContent = 'Периодот мора да остане во избраната година, од 01.01 до 31.12.';
+					errorEl.classList.add('visible');
+					out.innerHTML = '';
+					return;
+				}
+				if (fullWeekly == null || insuredWeekly == null) {
+					errorEl.textContent = 'Внеси ги двата броја часови, поголеми од нула. На пример полно 42, а осигурени 12.';
+					errorEl.classList.add('visible');
+					out.innerHTML = '';
+					return;
+				}
+
+				errorEl.classList.remove('visible');
+
+				const slices = monthSlices(start, end, includeEnd, fullWeekly);
+				const ratio = insuredWeekly / fullWeekly;
+				const daily = fullWeekly / daysInWorkWeek(fullWeekly);
+				let totalWork = 0;
+				let totalReduced = 0;
+				let totalHours = 0;
+
+				const rows = slices.map((row) => {
+					const part = scaledMonth(row.workdays, fullWeekly, insuredWeekly);
+					totalWork += row.workdays;
+					totalReduced += part.reducedDays;
+					totalHours += part.hours;
+					return `
+					<tr>
+						<td>${pad2(row.month + 1)} ${MONTH_NAMES[row.month]}</td>
+						<td>${durationPhrase(row.months, row.days)}</td>
+						<td>${row.workdays}</td>
+						<td>${formatNum(part.reducedDays)}</td>
+						<td>${formatNum(part.hours)}</td>
+					</tr>`;
+				}).join('');
+
+				const weekText = 'понеделник–петок';
+				out.innerHTML = `
+					<p class="hint">Работни денови: ${weekText}. Секој месец се множи со ${formatNum(insuredWeekly)} / ${formatNum(fullWeekly)} = ${formatNum(ratio)}. Часови = намалени денови × ${formatNum(daily)}. Збирот не се заокружува.</p>
+					<table class="month-table">
+						<thead>
+							<tr>
+								<th>Месец</th>
+								<th>Траење</th>
+								<th>Работни денови</th>
+								<th>Намалени денови</th>
+								<th>Часови</th>
+							</tr>
+						</thead>
+						<tbody>${rows}</tbody>
+						<tfoot>
+							<tr>
+								<td>Вкупно</td>
+								<td></td>
+								<td>${totalWork}</td>
+								<td>${formatNum(totalReduced)}</td>
+								<td>${formatNum(totalHours)}</td>
+							</tr>
+						</tfoot>
+					</table>
+					<div class="m4-line">${formatNum(totalHours)} часа</div>
+					<div class="m4-grid">
+						<div class="m4-box">
+							<div class="kicker">Колона 09 · Период</div>
+							<div class="m4-pair">
+								<div><span>Од</span><strong>${pad2(start.getDate())}.${pad2(start.getMonth() + 1)}</strong></div>
+								<div><span>До</span><strong>${pad2(end.getDate())}.${pad2(end.getMonth() + 1)}</strong></div>
+							</div>
+						</div>
+						<div class="m4-box">
+							<div class="kicker">Колона 10 · Намалени денови</div>
+							<div class="m4-hours"><span>Денови</span><strong>${formatNum(totalReduced)}</strong></div>
+						</div>
+						<div class="m4-box">
+							<div class="kicker">Колона 11 · Часови</div>
+							<div class="m4-hours"><span>Часови</span><strong>${formatNum(totalHours)}</strong></div>
+						</div>
+					</div>
+				`;
+			}
+
+			function bindYear(card: Card) {
+				const select = card.el.querySelector('.year-select') as HTMLSelectElement;
+				const applyBounds = (resetToFullYear: boolean) => {
+					const year = Number(select.value);
+					const min = new Date(year, 0, 1);
+					const max = new Date(year, 11, 31);
+					if (resetToFullYear) {
+						card.fpStart.setDate(min, false);
+						card.fpEnd.setDate(max, false);
+					}
+					renderCard(card.el);
+				};
+				select.addEventListener('change', () => applyBounds(true));
+				return applyBounds;
+			}
+
+			function createCard(year: number) {
+				const article = document.createElement('article');
+				article.className = 'card year-card';
+
+				const options = [];
+				for (let y = PAGE.yearTo; y >= PAGE.yearFrom; y--) {
+					options.push(`<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`);
+				}
+
+				article.innerHTML = `
+					<div class="card-head">
+						<button type="button" class="remove-btn">Отстрани</button>
+					</div>
+					<div class="meta-row">
+						<div class="field">
+							<label>Година</label>
+							<select class="year-select">${options.join('')}</select>
+						</div>
+						<div class="field">
+							<label>Полно работно време</label>
+							<input class="full-hours" type="number" min="0.5" step="0.5" value="40" />
+						</div>
+						<div class="field">
+							<label>Осигурени часови</label>
+							<input class="insured-hours" type="number" min="0.5" step="0.5" value="40" />
+						</div>
+						<div class="field">
+							<label>Од</label>
+							<input type="text" class="start-date" placeholder="DD.MM.YYYY" readonly="readonly" />
+						</div>
+						<div class="field">
+							<label>До</label>
+							<input type="text" class="end-date" placeholder="DD.MM.YYYY" readonly="readonly" />
+						</div>
+					</div>
+					<label class="checkbox-row">
+						<input type="checkbox" class="include-end" checked />
+						Крајниот датум е вклучен (Од–До на М4)
+					</label>
+					<p class="error"></p>
+					<div class="calc-out"></div>
+				`;
+
+				document.getElementById('cards')!.appendChild(article);
+
+				const min = new Date(year, 0, 1);
+				const max = new Date(year, 11, 31);
+				const flatpickr = (window as unknown as { flatpickr: Function }).flatpickr;
+				const syncYear = (picked: Date) => {
+					const select = article.querySelector('.year-select') as HTMLSelectElement;
+					const pickedYear = String(picked.getFullYear());
+					if ([...select.options].some((opt) => opt.value === pickedYear)) {
+						select.value = pickedYear;
+					}
+				};
+				const fpStart = flatpickr(article.querySelector('.start-date'), {
+					dateFormat: 'd.m.Y',
+					defaultDate: min,
+					minDate: new Date(PAGE.yearFrom, 0, 1),
+					maxDate: new Date(PAGE.yearTo, 11, 31),
+					monthSelectorType: 'dropdown',
+					locale: { firstDayOfWeek: 1 },
+					onChange: (dates: Date[]) => {
+						if (dates[0]) syncYear(dates[0]);
+						renderCard(article);
+					},
+				}) as Flatpickr;
+				const fpEnd = flatpickr(article.querySelector('.end-date'), {
+					dateFormat: 'd.m.Y',
+					defaultDate: max,
+					minDate: new Date(PAGE.yearFrom, 0, 1),
+					maxDate: new Date(PAGE.yearTo, 11, 31),
+					monthSelectorType: 'dropdown',
+					locale: { firstDayOfWeek: 1 },
+					onChange: (dates: Date[]) => {
+						if (dates[0]) syncYear(dates[0]);
+						renderCard(article);
+					},
+				}) as Flatpickr;
+
+				const card: Card = { el: article, fpStart, fpEnd };
+				cards.push(card);
+				bindYear(card);
+
+				article.querySelector('.full-hours')!.addEventListener('input', () => renderCard(article));
+				article.querySelector('.insured-hours')!.addEventListener('input', () => renderCard(article));
+				article.querySelector('.include-end')!.addEventListener('change', () => renderCard(article));
+				article.querySelector('.remove-btn')!.addEventListener('click', () => {
+					if (cards.length === 1) return;
+					fpStart.destroy();
+					fpEnd.destroy();
+					article.remove();
+					const idx = cards.findIndex((c) => c.el === article);
+					if (idx >= 0) cards.splice(idx, 1);
+					refreshRemove();
+				});
+
+				refreshRemove();
+				renderCard(article);
+			}
+
+			function refreshRemove() {
+				const hide = cards.length === 1;
+				for (const card of cards) {
+					(card.el.querySelector('.card-head') as HTMLElement).style.display = hide ? 'none' : 'flex';
+				}
+			}
+
+			document.getElementById('add-year')!.addEventListener('click', () => {
+				const last = cards[cards.length - 1];
+				const prev = last ? yearOf(last.el) : PAGE.currentYear;
+				const next = Math.max(PAGE.yearFrom, prev - 1);
+				createCard(next);
+			});
+
+			createCard(PAGE.currentYear);
+			document.getElementById('add-year')!.hidden = false;
+		</script>
+	</body>
+</html>

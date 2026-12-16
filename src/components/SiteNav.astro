@@ -1,0 +1,53 @@
+---
+interface Props {
+  current: 'period' | 'casovi';
+}
+
+const { current } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL}/`;
+---
+
+<nav class="tabs" aria-label="Калкулатори">
+  <a
+    href={base}
+    class:list={['tab', { active: current === 'period' }]}
+    aria-current={current === 'period' ? 'page' : undefined}
+  >Период на отсуство</a>
+  <a
+    href={`${base}casovi/`}
+    class:list={['tab', { active: current === 'casovi' }]}
+    aria-current={current === 'casovi' ? 'page' : undefined}
+  >Часови по година</a>
+</nav>
+
+<style>
+  .tabs {
+    display: flex;
+    gap: 0.5rem;
+    margin: 0 0 1.5rem;
+    flex-wrap: wrap;
+  }
+
+  .tab {
+    text-decoration: none;
+    padding: 0.55rem 1rem;
+    border-radius: 999px;
+    border: 2px solid var(--bg3);
+    background: var(--bg2);
+    color: var(--fg);
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .tab:hover {
+    border-color: var(--green);
+  }
+
+  .tab.active {
+    background: var(--green);
+    border-color: var(--green);
+    color: var(--bg0);
+  }
+</style>
